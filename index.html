@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mapa de Fallos – Autoescuelas Torcal</title>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+<!-- ══════════════════════════════════
+     PANTALLA LOGIN
+══════════════════════════════════ -->
+<div id="pantalla-login">
+  <div class="modal" style="max-width:400px;">
+    <div class="login-header">
+      <div class="logo-text">Autoescuelas <span>Torcal</span></div>
+      <p>Accede a la app de seguimiento de fallos</p>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label>Email</label>
+        <input type="email" id="login-email" placeholder="tu@email.com" />
+      </div>
+      <div class="form-group">
+        <label>Contraseña</label>
+        <input type="password" id="login-password" placeholder="••••••••" />
+      </div>
+      <div id="login-error" style="display:none;background:#fdecea;color:#c62828;border-radius:6px;padding:9px 12px;font-size:.85rem;font-weight:600;margin-bottom:12px;text-align:center;"></div>
+      <button class="btn-sm btn-verde" style="width:100%;padding:12px;font-size:1rem;" onclick="hacerLogin()">Entrar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════
+     HEADER
+══════════════════════════════════ -->
+<header class="header">
+  <a href="index.html" class="header-logo">
+    <img src="imagenes/logoempresa.png" alt="Torcal" style="height:44px;width:auto;">
+    Autoescuelas <span>Torcal</span>
+  </a>
+  <div class="header-badge" id="badge-rol">—</div>
+  <div class="header-right">
+    <span class="header-user" id="header-email"></span>
+    <button class="btn-sm btn-outline" onclick="cerrarSesion()">Salir</button>
+  </div>
+</header>
+
+<!-- ══════════════════════════════════
+     APP LAYOUT
+══════════════════════════════════ -->
+<div class="app-layout">
+
+  <!-- SIDEBAR -->
+  <aside class="sidebar">
+    <div class="instruccion-marcar" id="instruccion-marcar">
+      📍 Pulsa en el mapa para colocar el fallo
+    </div>
+
+    <div class="sidebar-tabs" id="sidebar-tabs">
+      <div class="sidebar-tab active" data-tab="alumnos" onclick="cambiarTab('alumnos')">Alumnos</div>
+      <div class="sidebar-tab" data-tab="fallos" onclick="cambiarTab('fallos')">Fallos</div>
+    </div>
+
+    <div class="sidebar-content">
+
+      <!-- Panel Alumnos -->
+      <div class="panel active" id="panel-alumnos">
+        <div class="panel-titulo">Selecciona un alumno</div>
+        <div id="lista-alumnos">
+          <div class="empty-state"><div class="icon">👤</div>Cargando alumnos...</div>
+        </div>
+      </div>
+
+      <!-- Panel Fallos -->
+      <div class="panel" id="panel-fallos">
+        <div class="panel-titulo" id="fallos-titulo">Fallos del alumno</div>
+        <div id="lista-fallos">
+          <div class="empty-state"><div class="icon">📋</div>Selecciona un alumno para ver sus fallos</div>
+        </div>
+      </div>
+
+    </div>
+  </aside>
+
+  <!-- MAPA -->
+  <div class="mapa-wrap">
+    <div id="mapa"></div>
+    <button class="fab" id="fab-marcar" style="display:none;" onclick="toggleModoMarcar()">
+      <span id="fab-icon">📍</span>
+      <span id="fab-texto">Marcar fallo</span>
+    </button>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════
+     MODAL — AÑADIR FALLO
+══════════════════════════════════ -->
+<div class="overlay" id="overlay-fallo">
+  <div class="modal">
+    <div class="modal-header naranja">
+      <button class="modal-close" onclick="cerrarModalFallo()">✕</button>
+      <h3>📍 Añadir fallo</h3>
+      <p id="modal-alumno-nombre">Alumno seleccionado</p>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label>Tipo de fallo</label>
+        <select id="fallo-tipo">
+          <option value="">Selecciona...</option>
+          <option value="Stop">🛑 Stop</option>
+          <option value="Ceda el paso">⚠️ Ceda el paso</option>
+          <option value="Glorieta">🔄 Glorieta</option>
+          <option value="Semáforo">🚦 Semáforo</option>
+          <option value="Otros">✏️ Otros</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Descripción del fallo</label>
+        <textarea id="fallo-descripcion" placeholder="Describe qué ocurrió exactamente..."></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-sm btn-outline" onclick="cerrarModalFallo()">Cancelar</button>
+      <button class="btn-sm btn-naranja" onclick="guardarFallo()">Guardar fallo</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ══════════════════════════════════
+// CONFIG SUPABASE
+// ══════════════════════════════════
+const SUPABASE_URL = 'https://doyqkcwewsrmjcaxbjjf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_xHEuorzVQ6AVSsOdgCJ5cA_gTer3EKo';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ══════════════════════════════════
+// ESTADO GLOBAL
+// ══════════════════════════════════
+let usuario            = null;
+let perfil             = null;
+let alumnoSeleccionado = null;
+let modoMarcar         = false;
+let coordPendiente     = null;
+let marcadores         = {};
+let alumnos            = [];
+let fallosAlumno       = [];
+let mapa;
+
+// ══════════════════════════════════
+// AUTH
+// ══════════════════════════════════
+async function hacerLogin() {
+  const email    = document.getElementById('login-email').value.trim();
+  const password = document.getElementById('login-password').value;
+  const errDiv   = document.getElementById('login-error');
+  errDiv.style.display = 'none';
+
+  if (!email || !password) {
+    errDiv.textContent = 'Rellena todos los campos.';
+    errDiv.style.display = 'block';
+    return;
+  }
+
+  const { data, error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) {
+    errDiv.textContent = traducirError(error.message);
+    errDiv.style.display = 'block';
+    return;
+  }
+  await iniciarApp(data.user);
+}
+
+async function cerrarSesion() {
+  await sb.auth.signOut();
+  location.reload();
+}
+
+function traducirError(msg) {
+  if (msg.includes('Invalid login'))       return 'Email o contraseña incorrectos.';
+  if (msg.includes('Email not confirmed')) return 'Confirma tu email antes de entrar.';
+  return 'Error: ' + msg;
+}
+
+// ══════════════════════════════════
+// INIT
+// ══════════════════════════════════
+async function iniciarApp(user) {
+  usuario = user;
+
+  const { data: p } = await sb.from('perfiles').select('*').eq('id', user.id).single();
+  perfil = p;
+
+  document.getElementById('pantalla-login').classList.remove('visible');
+  document.getElementById('header-email').textContent = perfil?.nombre || user.email;
+
+  const badge = document.getElementById('badge-rol');
+  badge.textContent   = perfil?.rol === 'profesor' ? '👨‍🏫 Profesor' : perfil?.rol === 'admin' ? '⚙️ Admin' : '🎓 Alumno';
+  badge.style.background  = perfil?.rol === 'alumno' ? '#e8f0fe' : '';
+  badge.style.color       = perfil?.rol === 'alumno' ? '#1a56db' : '';
+  badge.style.borderColor = perfil?.rol === 'alumno' ? '#1a56db' : '';
+
+  iniciarMapa();
+
+  if (perfil?.rol === 'alumno') {
+    document.getElementById('sidebar-tabs').innerHTML =
+      `<div class="sidebar-tab active" style="flex:1;padding:12px 8px;font-family:'Barlow Condensed',sans-serif;font-weight:700;font-size:.88rem;text-transform:uppercase;letter-spacing:.3px;text-align:center;color:var(--verde);border-bottom:3px solid var(--verde);">Mis fallos</div>`;
+    document.getElementById('panel-alumnos').classList.remove('active');
+    document.getElementById('panel-fallos').classList.add('active');
+    alumnoSeleccionado = { id: user.id, nombre: perfil.nombre };
+    cargarFallosAlumno(user.id);
+  } else {
+    document.getElementById('fab-marcar').style.display = 'flex';
+    cargarAlumnos();
+  }
+}
+
+// ══════════════════════════════════
+// MAPA
+// ══════════════════════════════════
+function iniciarMapa() {
+  mapa = L.map('mapa', {
+    center: [37.3886, -5.9823],
+    zoom: 13
+  });
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19
+  }).addTo(mapa);
+
+  mapa.on('click', function(e) {
+    if (!modoMarcar || !alumnoSeleccionado) return;
+    coordPendiente = { lat: e.latlng.lat, lng: e.latlng.lng };
+    abrirModalFallo();
+  });
+}
+
+// ══════════════════════════════════
+// ALUMNOS
+// ══════════════════════════════════
+async function cargarAlumnos() {
+  const { data, error } = await sb.from('perfiles').select('*').eq('rol', 'alumno').order('nombre');
+  if (error || !data) {
+    document.getElementById('lista-alumnos').innerHTML = '<div class="empty-state"><div class="icon">⚠️</div>Error al cargar alumnos.</div>';
+    return;
+  }
+  alumnos = data;
+  renderAlumnos();
+}
+
+function renderAlumnos() {
+  const lista = document.getElementById('lista-alumnos');
+  if (alumnos.length === 0) {
+    lista.innerHTML = '<div class="empty-state"><div class="icon">👤</div>No hay alumnos registrados aún.</div>';
+    return;
+  }
+  lista.innerHTML = alumnos.map(a => `
+    <div class="alumno-item ${alumnoSeleccionado?.id === a.id ? 'selected' : ''}" onclick="seleccionarAlumno('${a.id}','${a.nombre}')">
+      <div class="alumno-avatar">${a.nombre.charAt(0).toUpperCase()}</div>
+      <div class="alumno-info">
+        <div class="alumno-nombre">${a.nombre}</div>
+        <div class="alumno-fallos">Ver fallos en el mapa</div>
+      </div>
+    </div>`).join('');
+}
+
+async function seleccionarAlumno(id, nombre) {
+  alumnoSeleccionado = { id, nombre };
+  renderAlumnos();
+  cambiarTab('fallos');
+  await cargarFallosAlumno(id);
+}
+
+// ══════════════════════════════════
+// FALLOS
+// ══════════════════════════════════
+async function cargarFallosAlumno(alumnoId) {
+  document.getElementById('fallos-titulo').textContent = alumnoSeleccionado?.nombre ? `Fallos — ${alumnoSeleccionado.nombre}` : 'Mis fallos';
+  document.getElementById('lista-fallos').innerHTML = '<div class="empty-state"><div class="icon">⏳</div>Cargando...</div>';
+
+  Object.values(marcadores).forEach(m => mapa.removeLayer(m));
+  marcadores = {};
+
+  // Modo prueba — sin BD
+  if (alumnoId.startsWith('alumno-')) {
+    fallosAlumno = [];
+    renderFallos();
+    return;
+  }
+
+  const { data, error } = await sb.from('fallos').select('*').eq('alumno_id', alumnoId).order('created_at', { ascending: false });
+  if (error) { document.getElementById('lista-fallos').innerHTML = '<div class="empty-state"><div class="icon">⚠️</div>Error al cargar fallos.</div>'; return; }
+
+  fallosAlumno = data || [];
+  renderFallos();
+  pintarMarcadores();
+}
+
+function renderFallos() {
+  const lista = document.getElementById('lista-fallos');
+  if (fallosAlumno.length === 0) {
+    lista.innerHTML = '<div class="empty-state"><div class="icon">✅</div>¡Sin fallos registrados!</div>';
+    return;
+  }
+  lista.innerHTML = fallosAlumno.map(f => `
+    <div class="fallo-item" onclick="centrarMapa(${f.latitud}, ${f.longitud}, '${f.id}')">
+      <div class="fallo-desc">${f.descripcion}</div>
+      <span class="popup-tipo">${f.tipo || 'Fallo'}</span>
+      <div class="fallo-meta">📅 ${formatFecha(f.created_at)}</div>
+      ${perfil?.rol !== 'alumno' ? `<div style="margin-top:6px;"><button onclick="eliminarFallo('${f.id}',event)" style="background:none;border:none;color:#e74c3c;font-size:.78rem;cursor:pointer;font-weight:600;padding:0;">✕ Eliminar</button></div>` : ''}
+    </div>`).join('');
+}
+
+function pintarMarcadores() {
+  const iconoFallo = L.divIcon({
+    className: '',
+    html: `<div style="width:28px;height:28px;background:#F5821F;border:3px solid #fff;border-radius:50% 50% 50% 0;transform:rotate(-45deg);box-shadow:0 2px 8px rgba(0,0,0,.3);"></div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 28],
+    popupAnchor: [0, -30]
+  });
+
+  fallosAlumno.forEach(f => {
+    const m = L.marker([f.latitud, f.longitud], { icon: iconoFallo })
+      .addTo(mapa)
+      .bindPopup(`
+        <div class="popup-inner">
+          <div class="popup-alumno">👤 ${alumnoSeleccionado?.nombre || ''}</div>
+          <span class="popup-tipo">${f.tipo || 'Fallo'}</span>
+          <div class="popup-desc">${f.descripcion}</div>
+          <div class="popup-meta">📅 ${formatFecha(f.created_at)}</div>
+        </div>`);
+    marcadores[f.id] = m;
+  });
+
+  if (fallosAlumno.length > 0) {
+    const group = L.featureGroup(Object.values(marcadores));
+    mapa.fitBounds(group.getBounds().pad(.2));
+  }
+}
+
+function centrarMapa(lat, lng, falloId) {
+  mapa.setView([lat, lng], 17, { animate: true });
+  if (marcadores[falloId]) marcadores[falloId].openPopup();
+  document.querySelectorAll('.fallo-item').forEach(el => el.classList.remove('selected'));
+  const idx = fallosAlumno.findIndex(f => f.id === falloId);
+  if (idx >= 0) document.querySelectorAll('.fallo-item')[idx]?.classList.add('selected');
+}
+
+// ══════════════════════════════════
+// MODO MARCAR
+// ══════════════════════════════════
+function toggleModoMarcar() {
+  if (!alumnoSeleccionado) {
+    alert('Primero selecciona un alumno en el panel lateral.');
+    return;
+  }
+  modoMarcar = !modoMarcar;
+  const fab    = document.getElementById('fab-marcar');
+  const inst   = document.getElementById('instruccion-marcar');
+  const mapaEl = document.getElementById('mapa');
+
+  if (modoMarcar) {
+    fab.classList.add('cancelar');
+    document.getElementById('fab-icon').textContent  = '✕';
+    document.getElementById('fab-texto').textContent = 'Cancelar';
+    inst.style.display = 'block';
+    mapaEl.classList.add('modo-marcar');
+  } else {
+    fab.classList.remove('cancelar');
+    document.getElementById('fab-icon').textContent  = '📍';
+    document.getElementById('fab-texto').textContent = 'Marcar fallo';
+    inst.style.display = 'none';
+    mapaEl.classList.remove('modo-marcar');
+    coordPendiente = null;
+  }
+}
+
+// ══════════════════════════════════
+// MODAL FALLO
+// ══════════════════════════════════
+function abrirModalFallo() {
+  document.getElementById('modal-alumno-nombre').textContent = `Alumno: ${alumnoSeleccionado.nombre}`;
+  document.getElementById('fallo-tipo').value        = '';
+  document.getElementById('fallo-descripcion').value = '';
+  document.getElementById('overlay-fallo').classList.add('visible');
+  // Salir del modo marcar SIN limpiar coordPendiente
+  modoMarcar = false;
+  const fab    = document.getElementById('fab-marcar');
+  const inst   = document.getElementById('instruccion-marcar');
+  const mapaEl = document.getElementById('mapa');
+  fab.classList.remove('cancelar');
+  document.getElementById('fab-icon').textContent  = '📍';
+  document.getElementById('fab-texto').textContent = 'Marcar fallo';
+  inst.style.display = 'none';
+  mapaEl.classList.remove('modo-marcar');
+}
+
+function cerrarModalFallo() {
+  document.getElementById('overlay-fallo').classList.remove('visible');
+  coordPendiente = null;
+}
+
+async function guardarFallo() {
+  const tipo = document.getElementById('fallo-tipo').value;
+  const desc = document.getElementById('fallo-descripcion').value.trim();
+
+  if (!tipo || !desc)  { alert('Rellena el tipo y la descripción del fallo.'); return; }
+  if (!coordPendiente) { alert('No se capturaron las coordenadas. Vuelve a intentarlo.'); return; }
+
+  // Modo prueba — guardar solo en memoria
+  if (alumnoSeleccionado.id.startsWith('alumno-')) {
+    fallosAlumno.unshift({
+      id: 'fallo-' + Date.now(),
+      alumno_id: alumnoSeleccionado.id,
+      latitud: coordPendiente.lat,
+      longitud: coordPendiente.lng,
+      tipo,
+      descripcion: desc,
+      created_at: new Date().toISOString()
+    });
+    cerrarModalFallo();
+    renderFallos();
+    pintarMarcadores();
+    cambiarTab('fallos');
+    return;
+  }
+
+  const { error } = await sb.from('fallos').insert({
+    alumno_id:   alumnoSeleccionado.id,
+    profesor_id: usuario.id,
+    latitud:     coordPendiente.lat,
+    longitud:    coordPendiente.lng,
+    tipo,
+    descripcion: desc
+  });
+
+  if (error) { alert('Error al guardar el fallo: ' + error.message); return; }
+
+  cerrarModalFallo();
+  cargarFallosAlumno(alumnoSeleccionado.id);
+  cambiarTab('fallos');
+}
+
+async function eliminarFallo(falloId, e) {
+  e.stopPropagation();
+  if (!confirm('¿Eliminar este fallo?')) return;
+  await sb.from('fallos').delete().eq('id', falloId);
+  cargarFallosAlumno(alumnoSeleccionado.id);
+}
+
+// ══════════════════════════════════
+// TABS
+// ══════════════════════════════════
+function cambiarTab(tab) {
+  document.querySelectorAll('.sidebar-tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+  document.getElementById(`panel-${tab}`).classList.add('active');
+}
+
+// ══════════════════════════════════
+// UTILS
+// ══════════════════════════════════
+function formatFecha(iso) {
+  return new Date(iso).toLocaleDateString('es-ES', { day:'numeric', month:'short', year:'numeric' });
+}
+
+document.getElementById('overlay-fallo').addEventListener('click', function(e) {
+  if (e.target === this) cerrarModalFallo();
+});
+
+// ══════════════════════════════════
+// ARRANQUE — MODO PRUEBA (sin login)
+// ══════════════════════════════════
+perfil  = { id: 'test', nombre: 'Profesor Test', rol: 'profesor' };
+usuario = { id: 'test' };
+document.getElementById('header-email').textContent = 'Profesor Test';
+document.getElementById('badge-rol').textContent    = '👨‍🏫 Profesor';
+document.getElementById('fab-marcar').style.display = 'flex';
+iniciarMapa();
+alumnos = [
+  { id: 'alumno-1', nombre: 'Alumno 1' },
+  { id: 'alumno-2', nombre: 'Alumno 2' },
+  { id: 'alumno-3', nombre: 'Alumno 3' }
+];
+renderAlumnos();
+</script>
+</body>
+</html>
